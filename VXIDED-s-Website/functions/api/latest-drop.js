@@ -6,6 +6,7 @@ const MAX_SPOTIFY_PAGES = 20;
 const MAX_FEATURE_ALBUMS = 20;
 const FEATURE_BATCH_SIZE = 5;
 const CACHE_TTL_SECONDS = 900;
+const CACHE_VERSION = "2";
 
 function jsonResponse(status, body) {
   return new Response(JSON.stringify(body), {
@@ -90,7 +91,7 @@ async function getSpotifyCatalog(env) {
   }
 
   const releases = [];
-  const appearanceAlbums = [];
+  const albumsToScan = [];
   let total = Number.POSITIVE_INFINITY;
 
   for (
@@ -130,12 +131,25 @@ async function getSpotifyCatalog(env) {
         url: item.external_urls && item.external_urls.spotify,
         artworkUrl: Array.isArray(item.images) && item.images[0] ? item.images[0].url : null,
       };
+      const albumArtistIds = Array.isArray(item.artists)
+        ? item.artists
+            .filter((artist) => artist && typeof artist.id === "string")
+            .map((artist) => artist.id)
+        : [];
+      const isAppearance =
+        item.album_group === "appears_on" ||
+        (albumArtistIds.length > 0 && !albumArtistIds.includes(SPOTIFY_ARTIST_ID));
 
-      if (item.album_group === "appears_on") {
-        if (typeof item.id === "string" && item.id) {
-          appearanceAlbums.push({ ...release, id: item.id });
-        }
-      } else {
+      if (typeof item.id === "string" && item.id) {
+        albumsToScan.push({
+          ...release,
+          id: item.id,
+          artistIds: albumArtistIds,
+          isAppearance,
+        });
+      }
+
+      if (!isAppearance) {
         releases.push(release);
       }
     });
@@ -145,11 +159,17 @@ async function getSpotifyCatalog(env) {
     }
   }
 
-  return { releases, appearanceAlbums, accessToken: tokenData.access_token };
+  return { releases, albumsToScan, accessToken: tokenData.access_token };
 }
 
 async function getSpotifyFeatureTracks(accessToken, albums) {
-  const recentAlbums = albums
+  const uniqueAlbums = new Map();
+  albums.forEach((album) => {
+    if (!uniqueAlbums.has(album.id)) {
+      uniqueAlbums.set(album.id, album);
+    }
+  });
+  const recentAlbums = [...uniqueAlbums.values()]
     .sort((first, second) => second.releaseDate.localeCompare(first.releaseDate))
     .slice(0, MAX_FEATURE_ALBUMS);
   const tracks = [];
@@ -178,7 +198,10 @@ async function getSpotifyFeatureTracks(accessToken, albums) {
               typeof track.name === "string" &&
               track.name &&
               Array.isArray(track.artists) &&
-              track.artists.some((artist) => artist.id === SPOTIFY_ARTIST_ID)
+              track.artists.some((artist) => artist.id === SPOTIFY_ARTIST_ID) &&
+              (album.artistIds.length
+                ? !album.artistIds.includes(SPOTIFY_ARTIST_ID)
+                : album.isAppearance)
           )
           .map((track) => ({
             id:
@@ -303,12 +326,12 @@ async function loadLatestDrop(env) {
   const featureWarnings = [];
   const spotifyReleases = [];
   const appleReleases = [];
-  let appearanceAlbums = [];
+  let albumsToScan = [];
   let accessToken;
 
   if (spotifyResult.status === "fulfilled") {
     spotifyReleases.push(...spotifyResult.value.releases);
-    appearanceAlbums = spotifyResult.value.appearanceAlbums;
+    albumsToScan = spotifyResult.value.albumsToScan;
     accessToken = spotifyResult.value.accessToken;
   } else {
     console.error("Spotify latest-release lookup failed.", spotifyResult.reason);
@@ -325,7 +348,7 @@ async function loadLatestDrop(env) {
 
   const mainReleases = [...spotifyReleases, ...appleReleases];
 
-  if (mainReleases.length === 0 && appearanceAlbums.length === 0) {
+  if (mainReleases.length === 0 && albumsToScan.length === 0) {
     return jsonResponse(502, {
       error: "The latest release could not be retrieved from Spotify or Apple Music.",
     });
@@ -334,7 +357,7 @@ async function loadLatestDrop(env) {
   let featureTracks = [];
 
   if (accessToken) {
-    const featureResult = await getSpotifyFeatureTracks(accessToken, appearanceAlbums);
+    const featureResult = await getSpotifyFeatureTracks(accessToken, albumsToScan);
     featureTracks = featureResult.tracks;
     featureWarnings.push(...featureResult.warnings);
   }
@@ -366,7 +389,9 @@ async function loadLatestDrop(env) {
 
 export async function onRequestGet(context) {
   const cache = typeof caches !== "undefined" ? caches.default : null;
-  const cacheKey = new Request(new URL("/api/latest-drop", context.request.url).toString());
+  const cacheKey = new Request(
+    new URL(`/api/latest-drop?v=${CACHE_VERSION}`, context.request.url).toString()
+  );
 
   if (cache) {
     const cachedResponse = await cache.match(cacheKey);
