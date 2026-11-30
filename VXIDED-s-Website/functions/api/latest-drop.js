@@ -3,6 +3,8 @@ const SPOTIFY_ARTIST_ID = "4cCMiXl14pn9BtbrLtuUzu";
 const APPLE_ARTIST_ID = "1873540692";
 const SPOTIFY_PAGE_SIZE = 10;
 const MAX_SPOTIFY_PAGES = 20;
+const MAX_FEATURE_ALBUMS = 20;
+const FEATURE_BATCH_SIZE = 5;
 const CACHE_TTL_SECONDS = 900;
 
 function jsonResponse(status, body) {
@@ -65,7 +67,7 @@ function normalizeTitle(title) {
     .trim();
 }
 
-async function getSpotifyReleases(env) {
+async function getSpotifyCatalog(env) {
   if (!env.SPOTIFY_CLIENT_ID || !env.SPOTIFY_CLIENT_SECRET) {
     throw new Error("Spotify Client ID or Client Secret is not configured.");
   }
@@ -88,6 +90,7 @@ async function getSpotifyReleases(env) {
   }
 
   const releases = [];
+  const appearanceAlbums = [];
   let total = Number.POSITIVE_INFINITY;
 
   for (
@@ -120,13 +123,21 @@ async function getSpotifyReleases(env) {
         return;
       }
 
-      releases.push({
+      const release = {
         title: item.name,
         releaseDate,
         source: "spotify",
         url: item.external_urls && item.external_urls.spotify,
         artworkUrl: Array.isArray(item.images) && item.images[0] ? item.images[0].url : null,
-      });
+      };
+
+      if (item.album_group === "appears_on") {
+        if (typeof item.id === "string" && item.id) {
+          appearanceAlbums.push({ ...release, id: item.id });
+        }
+      } else {
+        releases.push(release);
+      }
     });
 
     if (data.items.length === 0) {
@@ -134,7 +145,78 @@ async function getSpotifyReleases(env) {
     }
   }
 
-  return releases;
+  return { releases, appearanceAlbums, accessToken: tokenData.access_token };
+}
+
+async function getSpotifyFeatureTracks(accessToken, albums) {
+  const recentAlbums = albums
+    .sort((first, second) => second.releaseDate.localeCompare(first.releaseDate))
+    .slice(0, MAX_FEATURE_ALBUMS);
+  const tracks = [];
+  const warnings = [];
+
+  for (let index = 0; index < recentAlbums.length; index += FEATURE_BATCH_SIZE) {
+    const batch = recentAlbums.slice(index, index + FEATURE_BATCH_SIZE);
+    const results = await Promise.allSettled(
+      batch.map(async (album) => {
+        const url = new URL(`https://api.spotify.com/v1/albums/${album.id}/tracks`);
+        url.searchParams.set("market", "US");
+        url.searchParams.set("limit", "50");
+        const data = await fetchJson(
+          url,
+          { headers: { Authorization: `Bearer ${accessToken}` } },
+          "Spotify featured-track catalog"
+        );
+
+        if (!Array.isArray(data.items)) {
+          throw new Error("Spotify returned an invalid featured-track list.");
+        }
+
+        return data.items
+          .filter(
+            (track) =>
+              typeof track.name === "string" &&
+              track.name &&
+              Array.isArray(track.artists) &&
+              track.artists.some((artist) => artist.id === SPOTIFY_ARTIST_ID)
+          )
+          .map((track) => ({
+            id:
+              typeof track.id === "string" && track.id
+                ? track.id
+                : `${album.id}:${normalizeTitle(track.name)}`,
+            title: track.name,
+            releaseDate: album.releaseDate,
+            source: "spotify",
+            url: track.external_urls && track.external_urls.spotify,
+            artworkUrl: album.artworkUrl,
+          }));
+      })
+    );
+
+    results.forEach((result) => {
+      if (result.status === "fulfilled") {
+        tracks.push(...result.value);
+      } else {
+        console.error("Spotify featured-track lookup failed.", result.reason);
+        warnings.push("Some featured tracks could not be checked right now.");
+      }
+    });
+  }
+
+  const uniqueTracks = new Map();
+  tracks.forEach((track) => {
+    if (!uniqueTracks.has(track.id)) {
+      uniqueTracks.set(track.id, track);
+    }
+  });
+
+  return {
+    tracks: [...uniqueTracks.values()].sort((first, second) =>
+      second.releaseDate.localeCompare(first.releaseDate)
+    ),
+    warnings: [...new Set(warnings)],
+  };
 }
 
 async function getAppleMusicReleases() {
@@ -170,9 +252,15 @@ async function getAppleMusicReleases() {
         source: "appleMusic",
         url: item.collectionViewUrl,
         artworkUrl,
+        artistName: item.artistName,
       };
     })
-    .filter((release) => isReleased(release.releaseDate));
+    .filter(
+      (release) =>
+        isReleased(release.releaseDate) &&
+        typeof release.artistName === "string" &&
+        release.artistName.toLowerCase().startsWith("vxided")
+    );
 }
 
 function findMatchingRelease(releases, target) {
@@ -187,20 +275,45 @@ function findMatchingRelease(releases, target) {
     )[0];
 }
 
+function buildRelease(target, spotifyReleases, appleReleases) {
+  if (!target) {
+    return null;
+  }
+
+  const spotifyMatch = findMatchingRelease(spotifyReleases, target);
+  const appleMatch = findMatchingRelease(appleReleases, target);
+
+  return {
+    title: target.title.replace(/\s*[-–—]\s*(single|ep|album)\s*$/i, "").trim(),
+    date: target.releaseDate,
+    artworkUrl: target.artworkUrl,
+    urls: {
+      spotify: spotifyMatch && typeof spotifyMatch.url === "string" ? spotifyMatch.url : null,
+      appleMusic: appleMatch && typeof appleMatch.url === "string" ? appleMatch.url : null,
+    },
+  };
+}
+
 async function loadLatestDrop(env) {
   const [spotifyResult, appleResult] = await Promise.allSettled([
-    getSpotifyReleases(env),
+    getSpotifyCatalog(env),
     getAppleMusicReleases(),
   ]);
   const warnings = [];
+  const featureWarnings = [];
   const spotifyReleases = [];
   const appleReleases = [];
+  let appearanceAlbums = [];
+  let accessToken;
 
   if (spotifyResult.status === "fulfilled") {
-    spotifyReleases.push(...spotifyResult.value);
+    spotifyReleases.push(...spotifyResult.value.releases);
+    appearanceAlbums = spotifyResult.value.appearanceAlbums;
+    accessToken = spotifyResult.value.accessToken;
   } else {
     console.error("Spotify latest-release lookup failed.", spotifyResult.reason);
     warnings.push("Spotify release information is temporarily unavailable.");
+    featureWarnings.push("Spotify featured-track information is temporarily unavailable.");
   }
 
   if (appleResult.status === "fulfilled") {
@@ -210,40 +323,44 @@ async function loadLatestDrop(env) {
     warnings.push("Apple Music release information is temporarily unavailable.");
   }
 
-  const releases = [...spotifyReleases, ...appleReleases];
+  const mainReleases = [...spotifyReleases, ...appleReleases];
 
-  if (releases.length === 0) {
+  if (mainReleases.length === 0 && appearanceAlbums.length === 0) {
     return jsonResponse(502, {
       error: "The latest release could not be retrieved from Spotify or Apple Music.",
     });
   }
 
-  releases.sort((first, second) => second.releaseDate.localeCompare(first.releaseDate));
-  const latest = releases[0];
-  const spotifyMatch = findMatchingRelease(spotifyReleases, latest);
-  const appleMatch = findMatchingRelease(appleReleases, latest);
-  const urls = {
-    spotify:
-      spotifyMatch && typeof spotifyMatch.url === "string" ? spotifyMatch.url : null,
-    appleMusic: appleMatch && typeof appleMatch.url === "string" ? appleMatch.url : null,
-  };
+  let featureTracks = [];
 
-  if (!urls.spotify && spotifyResult.status === "fulfilled") {
+  if (accessToken) {
+    const featureResult = await getSpotifyFeatureTracks(accessToken, appearanceAlbums);
+    featureTracks = featureResult.tracks;
+    featureWarnings.push(...featureResult.warnings);
+  }
+
+  mainReleases.sort((first, second) => second.releaseDate.localeCompare(first.releaseDate));
+  const latest = mainReleases[0] || null;
+  const release = buildRelease(latest, spotifyReleases, appleReleases);
+
+  if (release && !release.urls.spotify && spotifyResult.status === "fulfilled") {
     warnings.push("This release is not listed on Spotify yet.");
   }
 
-  if (!urls.appleMusic && appleResult.status === "fulfilled") {
+  if (release && !release.urls.appleMusic && appleResult.status === "fulfilled") {
     warnings.push("This release is not listed on Apple Music yet.");
   }
 
   return jsonResponse(200, {
-    release: {
-      title: latest.title.replace(/\s*[-–—]\s*(single|ep|album)\s*$/i, "").trim(),
-      date: latest.releaseDate,
-      artworkUrl: latest.artworkUrl,
-      urls,
-    },
-    warnings,
+    release,
+    features: featureTracks.slice(0, 50).map((track) => ({
+      title: track.title,
+      date: track.releaseDate,
+      artworkUrl: track.artworkUrl,
+      urls: { spotify: track.url },
+    })),
+    warnings: [...new Set(warnings)],
+    featureWarnings: [...new Set(featureWarnings)],
   });
 }
 

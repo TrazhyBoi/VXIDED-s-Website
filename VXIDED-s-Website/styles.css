@@ -334,17 +334,20 @@ body.navigation-open {
 }
 
 .latest-drop-section {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px;
   padding: 28px 0 0;
 }
 
 .latest-drop-card {
   display: grid;
-  grid-template-columns: minmax(0, 190px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr);
   max-width: 860px;
-  gap: 20px;
+  gap: 28px;
   align-items: center;
   margin: 0 auto;
-  padding: 20px;
+  padding: 24px;
   border-left: 6px solid var(--red);
   background: var(--surface);
 }
@@ -366,15 +369,16 @@ body.navigation-open {
   margin: 0 0 10px;
   color: var(--red);
   font-family: Impact, "Arial Narrow", sans-serif;
-  font-size: clamp(1.8rem, 3.5vw, 2.5rem);
+  font-size: clamp(1.45rem, 2.5vw, 2rem);
   font-weight: 500;
   line-height: 1.1;
+  text-wrap: balance;
 }
 
 .latest-drop-copy h3 {
   margin: 0;
   font-family: Impact, "Arial Narrow", sans-serif;
-  font-size: clamp(1.5rem, 2.5vw, 2.1rem);
+  font-size: clamp(1.35rem, 2vw, 1.8rem);
   font-weight: 500;
   line-height: 1.15;
   overflow-wrap: anywhere;
@@ -428,6 +432,44 @@ body.navigation-open {
   margin: 8px 0 0;
   color: var(--muted);
   font-size: 0.9rem;
+}
+
+.latest-feature-list {
+  margin-top: 12px;
+  border-top: 1px solid var(--form-border);
+}
+
+.latest-feature-list summary {
+  padding: 8px 0;
+  color: var(--red);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.latest-feature-list summary:focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: 2px;
+}
+
+.latest-feature-list ul {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding: 0 0 8px 20px;
+  color: var(--secondary-ink);
+}
+
+.latest-feature-list li + li {
+  margin-top: 6px;
+}
+
+.latest-feature-list a {
+  color: inherit;
+}
+
+.latest-feature-list a:hover,
+.latest-feature-list a:focus-visible {
+  color: var(--red);
 }
 
 .streaming-platform-dialog {
@@ -1038,6 +1080,10 @@ body.navigation-open {
   .release-grid,
   .social-grid,
   .identity-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .latest-drop-section {
     grid-template-columns: 1fr;
   }
 

@@ -58,26 +58,46 @@
       <section
         class="latest-drop-section content-section"
         data-latest-drop
-        aria-labelledby="latest-drop-heading"
+        aria-label="Latest releases"
         aria-busy="true"
       >
-        <article class="latest-drop-card">
+        <article class="latest-drop-card" data-drop-card="main">
           <div class="latest-drop-artwork">
-            <img data-latest-artwork src="assets/vxided-logo.jpg" alt="VXIDED artwork" />
+            <img data-drop-artwork src="assets/vxided-logo.jpg" alt="VXIDED artwork" />
           </div>
           <div class="latest-drop-copy">
-            <h2 class="latest-drop-label" id="latest-drop-heading">🚨 LATEST DROP 🚨</h2>
-            <h3 data-latest-title>Checking for the latest release...</h3>
-            <time class="latest-drop-date" data-latest-date hidden></time>
-            <p class="latest-drop-description" data-latest-description>
-              "demo4" is the latest release from VXIDED, a collaboration with thelilbird. This track is part of a series of creative works that showcase the unique sound and style of both artists.
-            </p>
+            <h2 class="latest-drop-label" id="latest-main-heading">LATEST MAIN DROP</h2>
+            <h3 data-drop-title>Checking for the latest release...</h3>
+            <time class="latest-drop-date" data-drop-date hidden></time>
             <button class="latest-drop-button" type="button" data-open-platforms disabled>
               Listen Today!
             </button>
-            <p class="latest-drop-status" data-latest-status role="status" aria-live="polite">
+            <p class="latest-drop-status" data-drop-status role="status" aria-live="polite">
               Checking Spotify and Apple Music...
             </p>
+          </div>
+        </article>
+
+        <article class="latest-drop-card" data-drop-card="feature">
+          <div class="latest-drop-artwork">
+            <img data-drop-artwork src="assets/vxided-logo.jpg" alt="VXIDED artwork" />
+          </div>
+          <div class="latest-drop-copy">
+            <h2 class="latest-drop-label" id="latest-feature-heading">LATEST FEATURE DROP</h2>
+            <h3 data-drop-title>Checking for featured tracks...</h3>
+            <time class="latest-drop-date" data-drop-date hidden></time>
+            <button class="latest-drop-button" type="button" data-open-platforms disabled>
+              Listen Today!
+            </button>
+            <p class="latest-drop-status" data-drop-status role="status" aria-live="polite">
+              Checking recent features...
+            </p>
+            <details class="latest-feature-list">
+              <summary>Recent features</summary>
+              <ul data-feature-items>
+                <li>Loading featured tracks...</li>
+              </ul>
+            </details>
           </div>
         </article>
 
@@ -89,7 +109,7 @@
           <form method="dialog">
             <button class="platform-dialog-close" type="submit" aria-label="Close">Close</button>
           </form>
-          <h2 id="streaming-platform-heading">What's your main streaming platform?</h2>
+          <h2 id="streaming-platform-heading">Choose a streaming platform</h2>
           <div class="streaming-platform-options">
             <a class="streaming-platform-link" data-spotify-link hidden>Spotify</a>
             <a class="streaming-platform-link" data-apple-link hidden>Apple Music</a>

@@ -133,129 +133,241 @@ if (studioCarousel) {
   }
 }
 
-const latestDropCard = document.querySelector("[data-latest-drop]");
+const latestDropSection = document.querySelector("[data-latest-drop]");
 
-if (latestDropCard) {
-  const title = latestDropCard.querySelector("[data-latest-title]");
-  const artwork = latestDropCard.querySelector("[data-latest-artwork]");
-  const date = latestDropCard.querySelector("[data-latest-date]");
-  const status = latestDropCard.querySelector("[data-latest-status]");
-  const listenButton = latestDropCard.querySelector("[data-open-platforms]");
-  const platformDialog = latestDropCard.querySelector("[data-platform-dialog]");
-  const spotifyLink = latestDropCard.querySelector("[data-spotify-link]");
-  const appleLink = latestDropCard.querySelector("[data-apple-link]");
+if (latestDropSection) {
+  const mainCard = latestDropSection.querySelector('[data-drop-card="main"]');
+  const featureCard = latestDropSection.querySelector('[data-drop-card="feature"]');
+  const platformDialog = latestDropSection.querySelector("[data-platform-dialog]");
+  const spotifyLink = platformDialog && platformDialog.querySelector("[data-spotify-link]");
+  const appleLink = platformDialog && platformDialog.querySelector("[data-apple-link]");
+  const featureItems = latestDropSection.querySelector("[data-feature-items]");
 
-  if (title && artwork && date && status && listenButton && platformDialog && spotifyLink && appleLink) {
-    const showError = (message) => {
-      title.textContent = "Latest release unavailable";
-      status.textContent = message;
-      latestDropCard.removeAttribute("aria-busy");
-    };
+  const safePlatformUrl = (url, expectedHost) => {
+    if (typeof url !== "string") {
+      return null;
+    }
 
-    const setPlatformLink = (link, url, expectedHost) => {
-      if (typeof url !== "string") {
-        return false;
+    try {
+      const parsedUrl = new URL(url);
+      return parsedUrl.protocol === "https:" && parsedUrl.hostname === expectedHost
+        ? parsedUrl.href
+        : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const setPlatformLink = (link, url, expectedHost) => {
+    link.hidden = true;
+    link.removeAttribute("href");
+    const safeUrl = safePlatformUrl(url, expectedHost);
+
+    if (!safeUrl) {
+      return false;
+    }
+
+    link.href = safeUrl;
+    link.hidden = false;
+    return true;
+  };
+
+  const renderDrop = (card, release, statusMessage) => {
+    const title = card.querySelector("[data-drop-title]");
+    const artwork = card.querySelector("[data-drop-artwork]");
+    const date = card.querySelector("[data-drop-date]");
+    const status = card.querySelector("[data-drop-status]");
+    const listenButton = card.querySelector("[data-open-platforms]");
+
+    if (!title || !artwork || !date || !status || !listenButton) {
+      return;
+    }
+
+    if (!release || typeof release.title !== "string" || !release.title) {
+      title.textContent =
+        card.dataset.dropCard === "feature"
+          ? "No featured tracks found"
+          : "Latest release unavailable";
+      status.textContent = statusMessage;
+      listenButton.disabled = true;
+      card.removeAttribute("aria-busy");
+      return;
+    }
+
+    title.textContent = release.title;
+    if (typeof release.artworkUrl === "string" && release.artworkUrl.startsWith("https://")) {
+      artwork.src = release.artworkUrl;
+      artwork.alt = `Cover art for ${release.title}`;
+    }
+
+    if (typeof release.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(release.date)) {
+      const releaseDate = new Date(`${release.date}T12:00:00Z`);
+
+      if (!Number.isNaN(releaseDate.valueOf())) {
+        date.dateTime = release.date;
+        date.textContent = new Intl.DateTimeFormat(undefined, {
+          dateStyle: "medium",
+          timeZone: "UTC",
+        }).format(releaseDate);
+        date.hidden = false;
       }
+    }
 
-      let parsedUrl;
+    const urls = release.urls || {};
+    const spotifyUrl = safePlatformUrl(urls.spotify, "open.spotify.com");
+    const appleMusicUrl = safePlatformUrl(urls.appleMusic, "music.apple.com");
+    listenButton.dataset.spotifyUrl = spotifyUrl || "";
+    listenButton.dataset.appleMusicUrl = appleMusicUrl || "";
+    const hasSpotify = Boolean(spotifyUrl);
+    const hasAppleMusic = Boolean(appleMusicUrl);
+    listenButton.disabled = !hasSpotify && !hasAppleMusic;
+    status.textContent = statusMessage;
+    card.removeAttribute("aria-busy");
+  };
 
-      try {
-        parsedUrl = new URL(url);
-      } catch {
-        return false;
-      }
+  const showError = (message) => {
+    [mainCard, featureCard].filter(Boolean).forEach((card) => {
+      renderDrop(card, null, message);
+    });
 
-      if (parsedUrl.protocol !== "https:" || parsedUrl.hostname !== expectedHost) {
-        return false;
-      }
+    if (featureItems) {
+      featureItems.replaceChildren(document.createElement("li"));
+      featureItems.firstElementChild.textContent = message;
+    }
 
-      link.href = parsedUrl.href;
-      link.hidden = false;
-      return true;
-    };
+    latestDropSection.removeAttribute("aria-busy");
+  };
 
-    const loadLatestDrop = async () => {
-      let response;
+  const renderFeatures = (features, emptyMessage) => {
+    if (!featureItems) {
+      return;
+    }
 
-      try {
-        response = await fetch("/api/latest-drop", {
-          headers: { Accept: "application/json" },
-        });
-      } catch (error) {
-        console.error("Latest release request failed.", error);
-        showError("We couldn't check for the latest release. Please try again later.");
-        return;
-      }
+    const validFeatures = Array.isArray(features)
+      ? features.filter((feature) => feature && typeof feature.title === "string")
+      : [];
+    featureItems.replaceChildren();
 
-      let result;
+    if (validFeatures.length === 0) {
+      const item = document.createElement("li");
+      item.textContent = emptyMessage;
+      featureItems.append(item);
+      return;
+    }
 
-      try {
-        result = await response.json();
-      } catch (error) {
-        console.error("Latest release service returned invalid JSON.", error);
-        showError("The latest release service returned an unexpected response.");
-        return;
-      }
+    validFeatures.forEach((feature) => {
+      const item = document.createElement("li");
+      const dateText =
+        typeof feature.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(feature.date)
+          ? ` — ${new Intl.DateTimeFormat(undefined, {
+              dateStyle: "medium",
+              timeZone: "UTC",
+            }).format(new Date(`${feature.date}T12:00:00Z`))}`
+          : "";
+      const url = feature.urls && feature.urls.spotify;
+      const link = document.createElement("a");
 
-      if (!response.ok) {
-        console.error("Latest release lookup failed.", result);
-        showError(
-          result && typeof result.error === "string"
-            ? result.error
-            : "We couldn't check for the latest release. Please try again later."
-        );
-        return;
-      }
-
-      const release = result && result.release;
-
-      if (!release || typeof release.title !== "string" || !release.title) {
-        console.error("Latest release service returned incomplete release data.", result);
-        showError("The latest release service returned incomplete information.");
-        return;
-      }
-
-      title.textContent = release.title;
-      latestDropCard.removeAttribute("aria-busy");
-
-      if (typeof release.artworkUrl === "string" && release.artworkUrl.startsWith("https://")) {
-        artwork.src = release.artworkUrl;
-        artwork.alt = `Cover art for ${release.title}`;
-      }
-
-      if (typeof release.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(release.date)) {
-        const releaseDate = new Date(`${release.date}T12:00:00Z`);
-
-        if (!Number.isNaN(releaseDate.valueOf())) {
-          date.dateTime = release.date;
-          date.textContent = new Intl.DateTimeFormat(undefined, {
-            dateStyle: "medium",
-            timeZone: "UTC",
-          }).format(releaseDate);
-          date.hidden = false;
-        }
-      }
-
-      const urls = release.urls || {};
-      const hasSpotify = setPlatformLink(spotifyLink, urls.spotify, "open.spotify.com");
-      const hasAppleMusic = setPlatformLink(appleLink, urls.appleMusic, "music.apple.com");
-      listenButton.disabled = !hasSpotify && !hasAppleMusic;
-
-      const warnings = Array.isArray(result.warnings)
-        ? result.warnings.filter((warning) => typeof warning === "string")
-        : [];
-      status.textContent = warnings.length
-        ? warnings.join(" ")
-        : hasSpotify && hasAppleMusic
-          ? "Choose Spotify or Apple Music to listen."
-          : "This release isn't listed on both services yet.";
-    };
-
-    listenButton.addEventListener("click", () => {
-      if (typeof platformDialog.showModal === "function") {
-        platformDialog.showModal();
+      if (setPlatformLink(link, url, "open.spotify.com")) {
+        link.textContent = `${feature.title}${dateText}`;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        item.append(link);
       } else {
-        status.textContent = "Your browser doesn't support the streaming platform chooser.";
+        item.textContent = `${feature.title}${dateText}`;
+      }
+
+      featureItems.append(item);
+    });
+  };
+
+  const loadLatestDrop = async () => {
+    let response;
+
+    try {
+      response = await fetch("/api/latest-drop", {
+        headers: { Accept: "application/json" },
+      });
+    } catch (error) {
+      console.error("Latest release request failed.", error);
+      showError("We couldn't check for the latest releases. Please try again later.");
+      return;
+    }
+
+    let result;
+
+    try {
+      result = await response.json();
+    } catch (error) {
+      console.error("Latest release service returned invalid JSON.", error);
+      showError("The latest release service returned an unexpected response.");
+      return;
+    }
+
+    if (!response.ok) {
+      console.error("Latest release lookup failed.", result);
+      showError(
+        result && typeof result.error === "string"
+          ? result.error
+          : "We couldn't check for the latest releases. Please try again later."
+      );
+      return;
+    }
+
+    const warnings = Array.isArray(result.warnings)
+      ? result.warnings.filter((warning) => typeof warning === "string")
+      : [];
+    const featureWarnings = Array.isArray(result.featureWarnings)
+      ? result.featureWarnings.filter((warning) => typeof warning === "string")
+      : [];
+    const mainRelease = result.release;
+    const features = Array.isArray(result.features) ? result.features : [];
+    const mainUrls = mainRelease && mainRelease.urls ? mainRelease.urls : {};
+    const mainHasBothPlatforms =
+      typeof mainUrls.spotify === "string" && typeof mainUrls.appleMusic === "string";
+
+    renderDrop(
+      mainCard,
+      mainRelease,
+      warnings.length
+        ? warnings.join(" ")
+        : mainHasBothPlatforms
+          ? "Choose Spotify or Apple Music to listen."
+          : "This release isn't listed on both services yet."
+    );
+    renderDrop(
+      featureCard,
+      features[0],
+      featureWarnings.length
+        ? featureWarnings.join(" ")
+        : features.length
+          ? "Your most recent featured track. Open Recent features to browse more."
+          : "No recent featured tracks were found in Spotify's catalog."
+    );
+    renderFeatures(
+      features,
+      featureWarnings.length
+        ? featureWarnings.join(" ")
+        : "No recent featured tracks were found."
+    );
+    latestDropSection.removeAttribute("aria-busy");
+  };
+
+  if (mainCard && featureCard && platformDialog && spotifyLink && appleLink) {
+    [mainCard, featureCard].forEach((card) => {
+      const listenButton = card.querySelector("[data-open-platforms]");
+
+      if (listenButton) {
+        listenButton.addEventListener("click", () => {
+          setPlatformLink(spotifyLink, listenButton.dataset.spotifyUrl, "open.spotify.com");
+          setPlatformLink(appleLink, listenButton.dataset.appleMusicUrl, "music.apple.com");
+
+          if (typeof platformDialog.showModal === "function") {
+            platformDialog.showModal();
+          } else {
+            card.querySelector("[data-drop-status]").textContent =
+              "Your browser doesn't support the streaming platform chooser.";
+          }
+        });
       }
     });
 
