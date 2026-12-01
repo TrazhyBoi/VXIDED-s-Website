@@ -6,7 +6,7 @@ const MAX_SPOTIFY_PAGES = 20;
 const MAX_FEATURE_ALBUMS = 20;
 const FEATURE_BATCH_SIZE = 5;
 const CACHE_TTL_SECONDS = 900;
-const CACHE_VERSION = "3";
+const CACHE_VERSION = "4";
 
 function jsonResponse(status, body) {
   return new Response(JSON.stringify(body), {
@@ -139,13 +139,12 @@ async function getSpotifyCatalog(env) {
       const isAppearance =
         item.album_group === "appears_on" ||
         (albumArtistIds.length > 0 && !albumArtistIds.includes(SPOTIFY_ARTIST_ID));
+      const isFeaturedOn = item.album_group === "appears_on";
 
-      if (typeof item.id === "string" && item.id) {
+      if (typeof item.id === "string" && item.id && isFeaturedOn) {
         albumsToScan.push({
           ...release,
           id: item.id,
-          artistIds: albumArtistIds,
-          isAppearance,
         });
       }
 
