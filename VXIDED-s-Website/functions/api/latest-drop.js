@@ -6,7 +6,7 @@ const MAX_SPOTIFY_PAGES = 20;
 const MAX_FEATURE_ALBUMS = 20;
 const FEATURE_BATCH_SIZE = 5;
 const CACHE_TTL_SECONDS = 900;
-const CACHE_VERSION = "4";
+const CACHE_VERSION = "5";
 
 function jsonResponse(status, body) {
   return new Response(JSON.stringify(body), {
@@ -68,6 +68,58 @@ function normalizeTitle(title) {
     .trim();
 }
 
+async function getSpotifyArtistAlbums(accessToken, includeGroups, provider) {
+  const albums = [];
+  let total = Number.POSITIVE_INFINITY;
+
+  for (
+    let offset = 0;
+    offset < total && offset < SPOTIFY_PAGE_SIZE * MAX_SPOTIFY_PAGES;
+    offset += SPOTIFY_PAGE_SIZE
+  ) {
+    const url = new URL(`https://api.spotify.com/v1/artists/${SPOTIFY_ARTIST_ID}/albums`);
+    url.searchParams.set("include_groups", includeGroups);
+    url.searchParams.set("market", "US");
+    url.searchParams.set("limit", String(SPOTIFY_PAGE_SIZE));
+    url.searchParams.set("offset", String(offset));
+
+    const data = await fetchJson(
+      url,
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+      provider
+    );
+
+    if (!Array.isArray(data.items)) {
+      throw new Error("Spotify returned an invalid album list.");
+    }
+
+    total = Number.isInteger(data.total) ? data.total : offset + data.items.length;
+    albums.push(...data.items);
+
+    if (data.items.length === 0) {
+      break;
+    }
+  }
+
+  return albums;
+}
+
+function toSpotifyRelease(item) {
+  const releaseDate = normalizeReleaseDate(item.release_date);
+
+  if (typeof item.name !== "string" || !item.name || !isReleased(releaseDate)) {
+    return null;
+  }
+
+  return {
+    title: item.name,
+    releaseDate,
+    source: "spotify",
+    url: item.external_urls && item.external_urls.spotify,
+    artworkUrl: Array.isArray(item.images) && item.images[0] ? item.images[0].url : null,
+  };
+}
+
 async function getSpotifyCatalog(env) {
   if (!env.SPOTIFY_CLIENT_ID || !env.SPOTIFY_CLIENT_SECRET) {
     throw new Error("Spotify Client ID or Client Secret is not configured.");
@@ -90,75 +142,37 @@ async function getSpotifyCatalog(env) {
     throw new Error("Spotify did not return an access token.");
   }
 
-  const releases = [];
-  const albumsToScan = [];
-  let total = Number.POSITIVE_INFINITY;
+  const accessToken = tokenData.access_token;
+  const [releasesResult, appearancesResult] = await Promise.allSettled([
+    getSpotifyArtistAlbums(accessToken, "album,single", "Spotify catalog"),
+    getSpotifyArtistAlbums(accessToken, "appears_on", "Spotify featured-on catalog"),
+  ]);
+  const featureWarnings = [];
 
-  for (
-    let offset = 0;
-    offset < total && offset < SPOTIFY_PAGE_SIZE * MAX_SPOTIFY_PAGES;
-    offset += SPOTIFY_PAGE_SIZE
-  ) {
-    const url = new URL(`https://api.spotify.com/v1/artists/${SPOTIFY_ARTIST_ID}/albums`);
-    url.searchParams.set("include_groups", "album,single,appears_on");
-    url.searchParams.set("market", "US");
-    url.searchParams.set("limit", String(SPOTIFY_PAGE_SIZE));
-    url.searchParams.set("offset", String(offset));
-
-    const data = await fetchJson(
-      url,
-      { headers: { Authorization: `Bearer ${tokenData.access_token}` } },
-      "Spotify catalog"
-    );
-
-    if (!Array.isArray(data.items)) {
-      throw new Error("Spotify returned an invalid album list.");
-    }
-
-    total = Number.isInteger(data.total) ? data.total : offset + data.items.length;
-
-    data.items.forEach((item) => {
-      const releaseDate = normalizeReleaseDate(item.release_date);
-
-      if (typeof item.name !== "string" || !item.name || !isReleased(releaseDate)) {
-        return;
-      }
-
-      const release = {
-        title: item.name,
-        releaseDate,
-        source: "spotify",
-        url: item.external_urls && item.external_urls.spotify,
-        artworkUrl: Array.isArray(item.images) && item.images[0] ? item.images[0].url : null,
-      };
-      const albumArtistIds = Array.isArray(item.artists)
-        ? item.artists
-            .filter((artist) => artist && typeof artist.id === "string")
-            .map((artist) => artist.id)
-        : [];
-      const isAppearance =
-        item.album_group === "appears_on" ||
-        (albumArtistIds.length > 0 && !albumArtistIds.includes(SPOTIFY_ARTIST_ID));
-      const isFeaturedOn = item.album_group === "appears_on";
-
-      if (typeof item.id === "string" && item.id && isFeaturedOn) {
-        albumsToScan.push({
-          ...release,
-          id: item.id,
-        });
-      }
-
-      if (!isAppearance) {
-        releases.push(release);
-      }
-    });
-
-    if (data.items.length === 0) {
-      break;
-    }
+  if (releasesResult.status === "rejected") {
+    throw releasesResult.reason;
   }
 
-  return { releases, albumsToScan, accessToken: tokenData.access_token };
+  const releases = releasesResult.value
+    .map(toSpotifyRelease)
+    .filter((release) => release !== null);
+  let albumsToScan = [];
+
+  if (appearancesResult.status === "fulfilled") {
+    albumsToScan = appearancesResult.value
+      .map((item) => {
+        const release = toSpotifyRelease(item);
+        return release && typeof item.id === "string" && item.id
+          ? { ...release, id: item.id }
+          : null;
+      })
+      .filter((album) => album !== null);
+  } else {
+    console.error("Spotify featured-on catalog lookup failed.", appearancesResult.reason);
+    featureWarnings.push("Spotify featured-track information is temporarily unavailable.");
+  }
+
+  return { releases, albumsToScan, accessToken, featureWarnings };
 }
 
 async function getSpotifyFeatureTracks(accessToken, albums) {
@@ -331,6 +345,7 @@ async function loadLatestDrop(env) {
     spotifyReleases.push(...spotifyResult.value.releases);
     albumsToScan = spotifyResult.value.albumsToScan;
     accessToken = spotifyResult.value.accessToken;
+    featureWarnings.push(...spotifyResult.value.featureWarnings);
   } else {
     console.error("Spotify latest-release lookup failed.", spotifyResult.reason);
     warnings.push("Spotify release information is temporarily unavailable.");
