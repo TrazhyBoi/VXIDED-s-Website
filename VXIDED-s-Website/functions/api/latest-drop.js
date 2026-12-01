@@ -6,7 +6,7 @@ const MAX_SPOTIFY_PAGES = 20;
 const MAX_FEATURE_ALBUMS = 20;
 const FEATURE_BATCH_SIZE = 5;
 const CACHE_TTL_SECONDS = 900;
-const CACHE_VERSION = "2";
+const CACHE_VERSION = "3";
 
 function jsonResponse(status, body) {
   return new Response(JSON.stringify(body), {
@@ -198,10 +198,9 @@ async function getSpotifyFeatureTracks(accessToken, albums) {
               typeof track.name === "string" &&
               track.name &&
               Array.isArray(track.artists) &&
-              track.artists.some((artist) => artist.id === SPOTIFY_ARTIST_ID) &&
-              (album.artistIds.length
-                ? !album.artistIds.includes(SPOTIFY_ARTIST_ID)
-                : album.isAppearance)
+              track.artists.findIndex(
+                (artist) => artist && artist.id === SPOTIFY_ARTIST_ID
+              ) > 0
           )
           .map((track) => ({
             id:
